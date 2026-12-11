@@ -1,6 +1,6 @@
 // @flow
 import mockReact from 'react';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {observable} from 'mobx';
 import ListStore from 'sulu-admin-bundle/containers/List/stores/ListStore';
@@ -224,6 +224,64 @@ test('Send request and navigate to view if dialog is confirmed and view is confi
 
     expect(screen.queryByText('sulu_trash.restore_element')).not.toBeInTheDocument();
     expect(itemAction.router.navigate).toHaveBeenLastCalledWith('test-view', {id: '1234-1234-1234'});
+});
+
+test('Send request and navigate to resolved view if resultToViewName is configured', async() => {
+    const user = userEvent.setup();
+    RestoreItemAction.restoreConfigurationMapping.test = {
+        view: 'test-view_{group}',
+        resultToView: {id: 'id'},
+        resultToViewName: {group: 'group'},
+    };
+
+    const postPromise = Promise.resolve({id: '1234-1234-1234', group: 'press'});
+    ResourceRequester.post.mockReturnValue(postPromise);
+
+    const itemAction = createItemAction();
+    const {rerender} = render(itemAction.getNode());
+
+    openItemActionDialog(itemAction, rerender, {id: 'id-1234', resourceKey: 'test'});
+    await user.click(screen.getByRole('button', {name: 'sulu_admin.ok'}));
+
+    await act(async() => {
+        await postPromise;
+    });
+
+    expect(itemAction.router.navigate).toHaveBeenLastCalledWith('test-view_press', {id: '1234-1234-1234'});
+});
+
+test('Display error detail of the response if restore request fails', async() => {
+    const user = userEvent.setup();
+    const response = {json: jest.fn(() => Promise.resolve({detail: 'Parent not found'}))};
+    ResourceRequester.post.mockReturnValue(Promise.reject(response));
+
+    const itemAction = createItemAction();
+    itemAction.list.errors = [];
+    const {rerender} = render(itemAction.getNode());
+
+    openItemActionDialog(itemAction, rerender);
+    await user.click(screen.getByRole('button', {name: 'sulu_admin.ok'}));
+    await waitFor(() => expect(itemAction.list.errors).toHaveLength(1));
+
+    expect(itemAction.listStore.reload).toHaveBeenCalledWith();
+    expect(response.json).toHaveBeenCalledWith();
+    expect(itemAction.list.errors).toEqual(['Parent not found']);
+});
+
+test('Display generic error if restore request fails without a response', async() => {
+    const user = userEvent.setup();
+    ResourceRequester.post.mockReturnValue(Promise.reject(new TypeError('Failed to fetch')));
+
+    const itemAction = createItemAction();
+    itemAction.list.errors = [];
+    const {rerender} = render(itemAction.getNode());
+
+    openItemActionDialog(itemAction, rerender);
+    await user.click(screen.getByRole('button', {name: 'sulu_admin.ok'}));
+    await waitFor(() => expect(itemAction.list.errors).toHaveLength(1));
+
+    expect(itemAction.listStore.reload).toHaveBeenCalledWith();
+    expect(itemAction.list.errors).toEqual(['sulu_trash.restore_error']);
 });
 
 test('Display RestoreFormOverlay if onClick callback is fired', () => {
